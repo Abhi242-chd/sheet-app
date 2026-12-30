@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team sheets</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/jsuites@5.12.0/dist/jsuites.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/jspreadsheet-ce@5.0.4/dist/jspreadsheet.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Material+Icons">
+<style>
+  body { font-family: "Segoe UI", system-ui, sans-serif; margin: 0; padding: 12px; }
+  header { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+  button, select { font: inherit; padding: 5px 12px; }
+  #save { background: #1d6f42; color: #fff; border: 0; border-radius: 3px; }
+  #grid { overflow: auto; }
+</style>
+</head>
+<body>
+<header>
+  <select id="list" aria-label="Sheet"></select>
+  <button id="add">New sheet</button>
+  <button id="save">Save</button>
+  <button id="reload">Reload</button>
+  <span id="status" role="status"></span>
+</header>
+<div id="grid"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/jsuites@5.12.0/dist/jsuites.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@jspreadsheet/formula@2.0.2/dist/index.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspreadsheet-ce@5.0.4/dist/index.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let sheet, currentId, version, dirty = false;
+
+async function api(url, method = "GET", body) {
+  const res = await fetch(url, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body && JSON.stringify(body)
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Request failed");
+  return data;
+}
+
+function changed() { dirty = true; $("status").textContent = "Unsaved changes"; }
+
+async function load(id) {
+  const res = await api(`/sheets/${id}`);
+  const c = res.content;
+  if (sheet) jspreadsheet.destroy($("grid"));
+  sheet = jspreadsheet($("grid"), {
+    toolbar: true,
+    worksheets: [{
+      data: c.data, style: c.style, columns: c.columns,
+      minDimensions: [12, 30]
+    }],
+    onchange: changed, onchangestyle: changed, oninsertrow: changed,
+    oninsertcolumn: changed, ondeleterow: changed, ondeletecolumn: changed,
+    onresizecolumn: changed, onchangeheader: changed
+  })[0];
+  currentId = id; version = res.version; dirty = false;
+  $("list").value = id;
+  $("status").textContent = "Loaded";
+}
+
+async function save() {
+  const headers = sheet.getHeaders(true);
+  const content = {
+    data: sheet.getData(),           // keeps formulas such as =A1+B1
+    style: sheet.getStyle(),         // colours and formatting
+    columns: headers.map((title, i) => ({ title, width: Number(sheet.getWidth(i)) || 100 }))
+  };
+  try {
+    version = (await api(`/sheets/${currentId}`, "PUT", { content, version })).version;
+    dirty = false;
+    $("status").textContent = "Saved";
+  } catch (e) {
+    $("status").textContent = `Not saved: ${e.message}. Copy your changes, then reload.`;
+  }
+}
+
+async function refreshList() {
+  const sheets = await api("/sheets");
+  $("list").replaceChildren(...sheets.map(s => new Option(s.name, s.id)));
+  return sheets;
+}
+
+const okToLeave = () => !dirty || confirm("Discard unsaved changes?");
+
+$("save").onclick = save;
+$("reload").onclick = () => okToLeave() && load(currentId);
+$("list").onchange = e => okToLeave() ? load(e.target.value) : (e.target.value = currentId);
+$("add").onclick = async () => {
+  const name = prompt("Sheet name");
+  if (!name || !okToLeave()) return;
+  try {
+    const s = await api("/sheets", "POST", { name });
+    await refreshList();
+    await load(s.id);
+  } catch (e) { $("status").textContent = e.message; }
+};
+window.onbeforeunload = e => { if (dirty) e.preventDefault(); };
+
+(async () => {
+  let sheets = await refreshList();
+  if (!sheets.length) {
+    await api("/sheets", "POST", { name: "Sheet 1" });
+    sheets = await refreshList();
+  }
+  load(sheets[0].id);
+})();
+</script>
+</body>
+</html>
