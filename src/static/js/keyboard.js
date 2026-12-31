@@ -15,6 +15,21 @@ async function pressDelete() {
     cells.forEach(([x, y]) => sheet.setValueFromCoords(x, y, "", true));
 }
 
+function scrollToCell(x, y) {
+  const cell = grid.querySelector(
+    `.jss_worksheet tbody td[data-x="${x}"][data-y="${y}"]`
+  );
+
+  if (!cell) return;
+
+  cell.scrollIntoView({
+    block: "nearest",
+    inline: "nearest"
+  });
+}
+
+
+
 // Track where a Shift selection started so reversing direction works like Excel
 let selAnchor = null;
 
@@ -66,7 +81,7 @@ function jump(direction, extend) {
     }
   }
 
-  if (!extend) {
+    if (!extend) {
     selAnchor = { x: nx, y: ny };
     sheet.updateSelectionFromCoords(nx, ny, nx, ny);
   } else {
@@ -77,4 +92,6 @@ function jump(direction, extend) {
       Math.max(selAnchor.y, ny)
     );
   }
-}
+
+  // Keep the active cell visible
+  scrollToCell(nx, ny);}

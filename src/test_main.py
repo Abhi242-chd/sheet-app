@@ -2,22 +2,30 @@ import os
 import tempfile
 
 # use a throwaway database, so your real data is never touched
-os.environ["DB_FILE"] = os.path.join(tempfile.mkdtemp(), "test.db")
+folder = tempfile.mkdtemp()
+os.environ["DB_FILE"] = os.path.join(folder, "test.db")
+os.environ["PASS_FILE"] = os.path.join(folder, ".pass")
+with open(os.environ["PASS_FILE"], "w") as file:
+    file.write("admin:secret\nadmin2:secret\n")
 
 import pytest
 from fastapi.testclient import TestClient
 
+import database
 import main
+import validation
 
 client = TestClient(main.app)
+LOGIN = {"username": "admin", "password": "secret"}
 
 
 @pytest.fixture(autouse=True)
 def empty_database():
     """Every test starts with a fresh database."""
-    if os.path.exists(main.DB_FILE):
-        os.remove(main.DB_FILE)
-    main.setup()
+    if os.path.exists(database.DB_FILE):
+        os.remove(database.DB_FILE)
+    database.setup()
+    client.post("/login", json=LOGIN)
 
 
 def column_names():
@@ -134,12 +142,12 @@ def test_type_change_is_refused_if_data_does_not_fit():
 
 @pytest.mark.parametrize("typed", ["31-12-2026", "12/31/2026", "2026.12.31", "31 Dec 2026", "December 31, 2026"])
 def test_date_is_detected(typed):
-    assert main.to_date(typed) == "2026-12-31"
+    assert validation.to_date(typed) == "2026-12-31"
 
 
 def test_unclear_date_follows_the_users_format():
-    assert main.to_date("03/04/2026") == "2026-04-03"
-    assert main.to_date("03/04/2026", month_first=True) == "2026-03-04"
+    assert validation.to_date("03/04/2026") == "2026-04-03"
+    assert validation.to_date("03/04/2026", month_first=True) == "2026-03-04"
 
 
 def test_id_allows_spaces():
@@ -148,7 +156,7 @@ def test_id_allows_spaces():
 
 
 def test_two_digit_year():
-    assert main.to_date("10/9/25") == "2025-09-10"
+    assert validation.to_date("10/9/25") == "2025-09-10"
 
 
 def test_numbers_are_stored_as_numbers():
@@ -161,3 +169,29 @@ def test_numbers_are_stored_as_numbers():
 def test_alignment_is_saved():
     client.put("/columns/1/align", json={"align": "right"})
     assert client.get("/table").json()["columns"][0]["align"] == "right"
+
+
+@pytest.mark.parametrize("path", ["/table", "/health", "/docs", "/openapi.json"])
+def test_nothing_opens_without_login(path):
+    assert TestClient(main.app).get(path).status_code == 401
+
+
+def test_wrong_password_is_refused():
+    wrong = {"username": "admin", "password": "nope"}
+    assert TestClient(main.app).post("/login", json=wrong).status_code == 401
+
+
+def test_editing_one_cell_keeps_the_others():
+    row_id = client.post("/rows", json={"data": {"1": "pen", "2": "5"}}).json()["id"]
+    client.put(f"/rows/{row_id}", json={"data": {"2": "6"}})
+    assert client.get("/table").json()["rows"][0]["data"] == {"1": "pen", "2": "6"}
+
+
+def test_day_name_is_ignored():
+    assert validation.to_date("Thursday 31-December-2026") == "2026-12-31"
+
+
+def test_second_user_can_log_in():
+    other = TestClient(main.app)
+    assert other.post("/login", json={"username": "admin2", "password": "secret"}).status_code == 200
+    assert other.get("/session").json() == {"user": "admin2"}

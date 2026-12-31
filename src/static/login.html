@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log in</title>
+<style>
+  body { font-family: system-ui, sans-serif; display: grid; place-items: center; min-height: 90vh; background: #f4f5f7; margin: 0; }
+  form { background: #fff; padding: 28px; border-radius: 10px; box-shadow: 0 4px 24px #0002; display: grid; gap: 12px; width: 260px; }
+  input, button { font: inherit; padding: 9px; border: 1px solid #ccc; border-radius: 6px; }
+  button { background: #1d6f42; color: #fff; border: 0; cursor: pointer; }
+  #message { color: #c62828; margin: 0; }
+</style>
+<form id="form">
+  <h2 style="margin:0">Log in</h2>
+  <input id="username" placeholder="Username" autocomplete="username" required autofocus>
+  <input id="password" type="password" placeholder="Password" autocomplete="current-password" required>
+  <button>Log in</button>
+  <p id="message" role="alert"></p>
+</form>
+<script>
+document.getElementById("form").onsubmit = async e => {
+  e.preventDefault();
+  const res = await fetch("/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: username.value, password: password.value })
+  });
+  if (res.ok) location.href = "/";
+  else message.textContent = (await res.json()).detail;
+};
+</script>
