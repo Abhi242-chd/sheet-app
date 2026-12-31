@@ -1,115 +1,51 @@
 <!doctype html>
-<html lang="en">
-<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Team sheets</title>
+<title>My rows</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/jsuites@5.12.0/dist/jsuites.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/jspreadsheet-ce@5.0.4/dist/jspreadsheet.css">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Material+Icons">
-<style>
-  body { font-family: "Segoe UI", system-ui, sans-serif; margin: 0; padding: 12px; }
-  header { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
-  button, select { font: inherit; padding: 5px 12px; }
-  #save { background: #1d6f42; color: #fff; border: 0; border-radius: 3px; }
-  #grid { overflow: auto; }
-</style>
-</head>
-<body>
-<header>
-  <select id="list" aria-label="Sheet"></select>
-  <button id="add">New sheet</button>
-  <button id="save">Save</button>
-  <button id="reload">Reload</button>
-  <span id="status" role="status"></span>
-</header>
+<p id="status">Type a name (quantity is optional), then press Enter.</p>
 <div id="grid"></div>
-
 <script src="https://cdn.jsdelivr.net/npm/jsuites@5.12.0/dist/jsuites.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@jspreadsheet/formula@2.0.2/dist/index.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspreadsheet-ce@5.0.4/dist/index.js"></script>
 <script>
-const $ = id => document.getElementById(id);
-let sheet, currentId, version, dirty = false;
+const status = document.getElementById("status");
+let queue = Promise.resolve();   // save one at a time
 
-async function api(url, method = "GET", body) {
-  const res = await fetch(url, {
-    method,
+// runs when a cell changes: x = column, y = row
+async function save(rows, x, y, value) {
+  const row = rows[y] ||= { name: "", quantity: "" };
+  row[x == 0 ? "name" : "quantity"] = value;
+  if (row.name === "") {
+    status.textContent = "Not saved yet: fill in the name.";
+    return;
+  }
+  const res = await fetch(row.id ? "/rows/" + row.id : "/rows", {
+    method: row.id ? "PUT" : "POST",      // PUT edits, POST adds
     headers: { "Content-Type": "application/json" },
-    body: body && JSON.stringify(body)
+    body: JSON.stringify({ name: String(row.name), quantity: row.quantity === "" ? 0 : row.quantity })
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Request failed");
-  return data;
+  if (!res.ok) {
+    status.textContent = "Not saved: quantity must be a whole number.";
+    return;
+  }
+  row.id ||= (await res.json()).id;
+  status.textContent = "Saved row " + (Number(y) + 1);
 }
 
-function changed() { dirty = true; $("status").textContent = "Unsaved changes"; }
-
-async function load(id) {
-  const res = await api(`/sheets/${id}`);
-  const c = res.content;
-  if (sheet) jspreadsheet.destroy($("grid"));
-  sheet = jspreadsheet($("grid"), {
-    toolbar: true,
+fetch("/rows").then(res => res.json()).then(rows => {
+  jspreadsheet(document.getElementById("grid"), {
+    onchange: (sheet, cell, x, y, value) => {
+      queue = queue.then(() => save(rows, x, y, value));
+    },
     worksheets: [{
-      data: c.data, style: c.style, columns: c.columns,
-      minDimensions: [12, 30]
-    }],
-    onchange: changed, onchangestyle: changed, oninsertrow: changed,
-    oninsertcolumn: changed, ondeleterow: changed, ondeletecolumn: changed,
-    onresizecolumn: changed, onchangeheader: changed
-  })[0];
-  currentId = id; version = res.version; dirty = false;
-  $("list").value = id;
-  $("status").textContent = "Loaded";
-}
-
-async function save() {
-  const headers = sheet.getHeaders(true);
-  const content = {
-    data: sheet.getData(),           // keeps formulas such as =A1+B1
-    style: sheet.getStyle(),         // colours and formatting
-    columns: headers.map((title, i) => ({ title, width: Number(sheet.getWidth(i)) || 100 }))
-  };
-  try {
-    version = (await api(`/sheets/${currentId}`, "PUT", { content, version })).version;
-    dirty = false;
-    $("status").textContent = "Saved";
-  } catch (e) {
-    $("status").textContent = `Not saved: ${e.message}. Copy your changes, then reload.`;
-  }
-}
-
-async function refreshList() {
-  const sheets = await api("/sheets");
-  $("list").replaceChildren(...sheets.map(s => new Option(s.name, s.id)));
-  return sheets;
-}
-
-const okToLeave = () => !dirty || confirm("Discard unsaved changes?");
-
-$("save").onclick = save;
-$("reload").onclick = () => okToLeave() && load(currentId);
-$("list").onchange = e => okToLeave() ? load(e.target.value) : (e.target.value = currentId);
-$("add").onclick = async () => {
-  const name = prompt("Sheet name");
-  if (!name || !okToLeave()) return;
-  try {
-    const s = await api("/sheets", "POST", { name });
-    await refreshList();
-    await load(s.id);
-  } catch (e) { $("status").textContent = e.message; }
-};
-window.onbeforeunload = e => { if (dirty) e.preventDefault(); };
-
-(async () => {
-  let sheets = await refreshList();
-  if (!sheets.length) {
-    await api("/sheets", "POST", { name: "Sheet 1" });
-    sheets = await refreshList();
-  }
-  load(sheets[0].id);
-})();
+      data: rows.map(r => [r.name, r.quantity]),
+      columns: [{ title: "Name", width: 200 }, { title: "Quantity", width: 100 }],
+      minDimensions: [2, 50],     // 50 rows on screen
+      minSpareRows: 1,            // always one empty row at the bottom
+      columnSorting: false, rowDrag: false,
+      allowDeleteRow: false, allowInsertColumn: false
+    }]
+  });
+});
 </script>
-</body>
-</html>

@@ -47,7 +47,16 @@ def read_rows():
 @app.post("/rows")
 def add_row(row: Row):
     db = get_db()
-    db.execute("INSERT INTO rows (name, quantity) VALUES (?, ?)", (row.name, row.quantity))
+    cur = db.execute("INSERT INTO rows (name, quantity) VALUES (?, ?)", (row.name, row.quantity))
+    db.commit()
+    db.close()
+    return {"id": cur.lastrowid, "name": row.name, "quantity": row.quantity}
+
+@app.put("/rows/{row_id}")      # edit
+def edit_row(row_id: int, row: Row):
+    db = get_db()
+    db.execute("UPDATE rows SET name = ?, quantity = ? WHERE id = ?",
+               (row.name, row.quantity, row_id))
     db.commit()
     db.close()
     return row
